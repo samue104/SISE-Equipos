@@ -1,0 +1,47 @@
+name: EA2 local CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  build-test-deploy:
+    runs-on: [self-hosted, ea2-local]
+    defaults:
+      run: { shell: pwsh }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "1.9.8" }
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Package Lambda (app.py at ZIP root)
+        run: |
+          python -c "import zipfile; z=zipfile.ZipFile('lambda.zip','w',zipfile.ZIP_DEFLATED); z.write('lambda/app.py','app.py'); z.close()"
+          python -c "import zipfile; z=zipfile.ZipFile('lambda.zip'); assert 'app.py' in z.namelist()"
+      - name: Start emulator
+        run: docker compose up -d floci
+      - name: Terraform
+        run: |
+          terraform -chdir=terraform init -input=false
+          terraform -chdir=terraform fmt -check -recursive
+          terraform -chdir=terraform validate
+          terraform -chdir=terraform plan -input=false -out=tfplan
+          terraform -chdir=terraform apply -input=false -auto-approve tfplan
+      - name: Build and start frontend
+        run: |
+          $api = terraform -chdir=terraform output -raw frontend_api_base_url
+          "API_BASE_URL=$api" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          docker compose up -d --build frontend
+      - name: HTTP smoke
+        run: ./scripts/smoke.ps1 -BaseUrl http://localhost:18080/api
+      - name: Record SHA and image
+        run: |
+          git rev-parse HEAD
+          docker image inspect ea2-frontend:dev --format '{{.Id}}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ea2-lambda-${{ github.sha }}
+          path: lambda.zip
+          if-no-files-found: error

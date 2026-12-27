@@ -1,0 +1,5 @@
+flowchart LR
+  B[Navegador] --> F[Frontend :8080]
+  F -->|/api/* proxy| A[API Gateway REST /dev]
+  A --> L[Lambda Python 3.12 app.handler]
+  L --> D[(DynamoDB ea2-prestamos)]
